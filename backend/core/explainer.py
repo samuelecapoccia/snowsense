@@ -32,7 +32,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 # ---------------------------------------------------------------------------
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
-DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_MODEL = "deepseek-chat"
 MAX_TOKENS = 300  # spiegazione concisa: 3-5 frasi per resort
 TEMPERATURE = 0.4  # leggermente creativo ma coerente
 

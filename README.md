@@ -282,12 +282,11 @@ pip install -r requirements.txt
 cp .env.example .env
 # Inserisci DEEPSEEK_API_KEY nel file .env
 
-# (Solo prima volta) Costruisci gli artefatti del modello
-python -m backend.data.build_scorer
-
 # Avvia il server
 uvicorn backend.main:app --reload --port 8000
 ```
+
+> Gli artefatti del modello sono già nel repo (`data/scorer_artifacts/`). Esegui `python -m backend.data.build_scorer` solo se vuoi riaddestrare il modello: i file tracciati cambiano e i risultati possono differire da quelli del report.
 
 L'API è disponibile su `http://localhost:8000`.  
 Swagger UI: `http://localhost:8000/docs`
