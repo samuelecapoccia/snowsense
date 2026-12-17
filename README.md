@@ -19,9 +19,9 @@ Preferenze riconosciute: livello principiante, budget basso, partenza da Roma, v
 
 | | Stazione | Ski pass | Piste facili | Distanza da Roma | Punteggio |
 |---|---|---|---|---|---|
-| 1 | Alto Sangro-Roccaraso-Rivisondoli | 41 € | 37 km | 128 km | 0,78 |
+| 1 | Alto Sangro-Roccaraso-Rivisondoli | 41 € | 37 km | 128 km | 0,77 |
 | 2 | Abetone-Val di Luce | 30 € | 14 km | 291 km | 0,77 |
-| 3 | Cimone-Montecreto-Sestola-Le Polle | 35 € | 15 km | 299 km | 0,76 |
+| 3 | Cimone-Montecreto-Sestola-Le Polle | 35 € | 15 km | 299 km | 0,75 |
 
 Roccaraso è la più cara delle tre, ma arriva prima perché è molto più vicina. Le distanze sono in linea d'aria.
 

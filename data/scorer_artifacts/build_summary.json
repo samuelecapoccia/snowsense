@@ -1,10 +1,18 @@
 {
-  "n_resorts": 376,
+  "n_resorts": 372,
   "n_profiles": 50,
-  "n_training_samples": 18800,
+  "n_training_samples": 18600,
   "mlp_hidden_layers": [
     64,
     32
   ],
   "mlp_metrics": {
-    "rmse": 
+    "rmse": 0.2132,
+    "mae": 0.1508
+  },
+  "embedding_model": "paraphrase-multilingual-MiniLM-L12-v2",
+  "embedding_dim": 384,
+  "alpha_embed": 0.3,
+  "alpha_mlp": 0.5,
+  "alpha_dist": 0.2
+}
