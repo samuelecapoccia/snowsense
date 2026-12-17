@@ -60,7 +60,7 @@ Il paese, se indicato, filtra le stazioni. Il punteggio finale combina poi tre s
 | Distanza | Vicinanza alla città di partenza, fino a 1500 km | – | 50% |
 
 - La **somiglianza semantica** usa il modello multilingue [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) e la similarità del coseno.
-- La **rete neurale** è un MLP con due strati nascosti (64 e 32 neuroni) e 22 ingressi. In assenza di valutazioni di utenti reali, è addestrata su 18.800 coppie profilo-stazione, con un punteggio assegnato da regole scritte a mano.
+- La **rete neurale** è un MLP con due strati nascosti (64 e 32 neuroni) e 22 ingressi. In assenza di valutazioni di utenti reali, è addestrata su 18.600 coppie profilo-stazione, con un punteggio assegnato da regole scritte a mano.
 - I **pesi** sono stati scelti a mano: quando si conosce la partenza, la vicinanza conta di più.
 
 Codice: [`backend/core/scoring.py`](backend/core/scoring.py), [`backend/data/build_scorer.py`](backend/data/build_scorer.py)
