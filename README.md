@@ -1,297 +1,126 @@
-<div align="center">
+# SnowSense
 
-# ❄ SnowSense
+Un sistema di raccomandazione per stazioni sciistiche europee. L'utente descrive in italiano cosa cerca, SnowSense capisce la richiesta, propone le tre stazioni più adatte e spiega il perché.
 
-**Conversational Recommender System per stazioni sciistiche europee**
+Il modello linguistico interpreta la frase e scrive le spiegazioni, ma **non sceglie le stazioni**: la classifica è calcolata da un motore separato, su dati reali.
 
-[![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.136-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev)
-[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://typescriptlang.org)
-[![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek--V3-FF6B35?style=flat-square)](https://deepseek.com)
+- **Dati:** 372 stazioni sciistiche europee
+- **Comprensione della richiesta:** DeepSeek, con tre strategie di prompting a confronto
+- **Classifica:** somiglianza semantica, rete neurale e distanza geografica
+- **Applicazione:** API in FastAPI e interfaccia in React
 
-*Corso: Sistemi Intelligenti per Internet — Roma Tre, Magistrale AI/ML*
+Progetto di Samuele Capoccia e Pavlo Drizd per il corso *Sistemi Intelligenti per Internet* (laurea magistrale, Università Roma Tre).
 
-</div>
+## Un esempio
 
----
+> Siamo una famiglia con due bambini, partiamo da Roma, non abbiamo mai sciato e vogliamo spendere poco.
 
-## Cos'è SnowSense
+Preferenze riconosciute: livello principiante, budget basso, partenza da Roma, vacanza in famiglia.
 
-SnowSense è un sistema di raccomandazione conversazionale che permette all'utente di descrivere in linguaggio naturale cosa cerca in una vacanza sciistica. Il sistema comprende la richiesta, chiede chiarimenti se necessario, raccomanda i 3 resort più adatti da un catalogo di 376 stazioni europee, e spiega in italiano perché ognuno è la scelta giusta.
+| | Stazione | Ski pass | Piste facili | Distanza da Roma | Punteggio |
+|---|---|---|---|---|---|
+| 1 | Alto Sangro-Roccaraso-Rivisondoli | 41 € | 37 km | 128 km | 0,78 |
+| 2 | Abetone-Val di Luce | 30 € | 14 km | 291 km | 0,77 |
+| 3 | Cimone-Montecreto-Sestola-Le Polle | 35 € | 15 km | 299 km | 0,76 |
 
-```
-"Cerco qualcosa vicino a Roma per bambini, spendo poco"
-          ↓
-┌─────────────────────────────────────────────────┐
-│  level: beginner  budget: low  city: Roma        │
-│  experience_type: family  country: Italy         │
-└─────────────────────────────────────────────────┘
-          ↓
-  1. Roccaraso       — 160km, 32€/giorno, 30km piste facili
-  2. Campo Felice    — 140km, 28€/giorno, 20km piste verdi
-  3. Ovindoli        — 148km, 29€/giorno, piste adatte ai bimbi
-```
+Roccaraso è la più cara delle tre, ma arriva prima perché è molto più vicina. Le distanze sono in linea d'aria.
 
----
+## Come funziona
 
-## Architettura
-
-Il sistema è organizzato in **5 componenti** che formano una pipeline sequenziale:
-
-```
-Query utente (testo libero in italiano)
-        │
-        ▼
-┌───────────────────────────────┐
-│  COMPONENTE 1 — NLU           │  DeepSeek-V3 (OpenAI-compatible API)
-│  Estrazione intent strutturato│  Strategie: zero-shot / few-shot / CoT
-└───────────────┬───────────────┘
-                │  needs_clarification? → domanda di chiarimento
-                ▼
-┌───────────────────────────────┐
-│  COMPONENTE 2 — Geo           │  Nominatim (OpenStreetMap, gratuito)
-│  Calcolo distanza Haversine   │  Geocoding città + formula sferico
-└───────────────┬───────────────┘
-                ▼
-┌───────────────────────────────┐
-│  COMPONENTE 3 — Hybrid Scorer │  Embedding cosine + MLP + Distanza
-│  Ranking multi-criterio       │  Opzione D — approccio ibrido
-└───────────────┬───────────────┘
-                ▼
-┌───────────────────────────────┐
-│  COMPONENTE 4 — Explainer     │  DeepSeek-V3 genera 3-4 frasi
-│  Spiegazioni personalizzate   │  Ancorate alla query originale
-└───────────────┬───────────────┘
-                ▼
-┌───────────────────────────────┐
-│  COMPONENTE 5 — Personalization│  Profilo anonimo in localStorage
-│  Epsilon-greedy exploration   │  ε = 0.20, nessun login richiesto
-└───────────────────────────────┘
-        │
-        ▼
-Top-3 resort ordinati con spiegazioni
+```mermaid
+flowchart TD
+    A["Richiesta in italiano"] --> B["Comprensione<br/>DeepSeek estrae le preferenze"]
+    B -->|nessuna preferenza| C["Domanda di chiarimento"]
+    B --> D["Classifica<br/>testo, rete neurale, distanza"]
+    D --> E["Spiegazioni<br/>DeepSeek, sui dati delle stazioni"]
+    E --> F["Esplorazione<br/>a volte una proposta diversa dal solito"]
+    F --> G["Tre stazioni consigliate"]
 ```
 
----
+### 1. Comprensione della richiesta
 
-## Componente 1 — Conversational NLU
+DeepSeek trasforma la frase in campi precisi: livello, budget, città di partenza, paese, tipo di esperienza, snowpark e sci notturno. Quello che l'utente non dice resta vuoto. Se non emerge nessuna preferenza, il sistema fa una domanda invece di tirare a indovinare.
 
-Trasforma una query in linguaggio libero in un oggetto JSON strutturato, gestendo ambiguità e richiedendo chiarimenti quando necessario.
+Codice: [`backend/core/nlu.py`](backend/core/nlu.py)
 
-**Schema di output:**
-```json
-{
-  "level":            "beginner" | "intermediate" | "expert" | null,
-  "budget":           "low" | "medium" | "high" | null,
-  "city_reference":   "Roma" | null,
-  "country":          "Italy" | null,
-  "experience_type":  "family" | "apres_ski" | "sport" | "panoramic" | null,
-  "snowpark":         true | false | null,
-  "night_ski":        true | false | null,
-  "needs_clarification": false,
-  "missing_fields":   []
-}
-```
+### 2. Distanza
 
-**Studio comparativo di prompt engineering** su 50 profili sintetici con ground truth noto:
+Se l'utente indica una città, il sistema ne cerca le coordinate con Nominatim (OpenStreetMap) e calcola la distanza da ogni stazione con la formula dell'emisenoverso. Le coordinate delle stazioni, assenti nel dataset originale, sono state ricavate una volta sola con Nominatim e Google Maps.
 
-| Strategia | Level | Budget | Country | Experience | Night ski | **Overall** |
-|-----------|-------|--------|---------|------------|-----------|-------------|
-| Zero-shot | 92.0% | 98.0% | 100.0% | 98.0% | 83.3% | **95.9%** |
-| Few-shot (5 esempi) | 94.0% | 98.0% | 100.0% | 100.0% | 83.3% | **96.5%** |
-| Chain-of-Thought | 90.0% | 96.0% | 100.0% | 94.0% | 66.7% | **92.4%** |
+Codice: [`backend/data/geocode_resorts.py`](backend/data/geocode_resorts.py), [`scripts/fix_coordinates.py`](scripts/fix_coordinates.py)
 
-La strategia **few-shot** vince sull'overall con 0% di false positive su city_reference e snowpark. Il CoT, pur ragionando esplicitamente, tende a sovra-interpretare la query per night_ski.
+### 3. Classifica
 
----
+Il paese, se indicato, filtra le stazioni. Il punteggio finale combina poi tre segnali:
 
-## Componente 2 — Arricchimento Geografico
+| Segnale | Cosa misura | Senza città | Con città |
+|---|---|---|---|
+| Somiglianza semantica | Quanto la descrizione della stazione somiglia alle preferenze | 37,5% | 15% |
+| Rete neurale | Compatibilità tra preferenze e caratteristiche della stazione | 62,5% | 35% |
+| Distanza | Vicinanza alla città di partenza, fino a 1500 km | – | 50% |
 
-Il dataset Kaggle non include coordinate. Lo script `backend/data/geocode_resorts.py` arricchisce ogni resort con latitudine e longitudine via **Nominatim (OpenStreetMap)**, senza API key.
+- La **somiglianza semantica** usa il modello multilingue [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) e la similarità del coseno.
+- La **rete neurale** è un MLP con due strati nascosti (64 e 32 neuroni) e 22 ingressi. In assenza di valutazioni di utenti reali, è addestrata su 18.800 coppie profilo-stazione, con un punteggio assegnato da regole scritte a mano.
+- I **pesi** sono stati scelti a mano: quando si conosce la partenza, la vicinanza conta di più.
 
-Quando l'utente menziona una città di partenza, il sistema geocodifica la città al momento della query e calcola la distanza con la **formula di Haversine**:
+Codice: [`backend/core/scoring.py`](backend/core/scoring.py), [`backend/data/build_scorer.py`](backend/data/build_scorer.py)
 
-```python
-def haversine_km(lat1, lon1, lat2, lon2):
-    R = 6371.0
-    dphi = radians(lat2 - lat1)
-    dlam = radians(lon2 - lon1)
-    a = sin(dphi/2)**2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlam/2)**2
-    return R * 2 * arctan2(sqrt(a), sqrt(1 - a))
-```
+### 4. Spiegazioni
 
----
+Per ogni stazione DeepSeek scrive tre o quattro frasi, a partire dalla richiesta dell'utente e dai dati della stazione.
 
-## Componente 3 — Hybrid Scoring Engine (Opzione D)
+Codice: [`backend/core/explainer.py`](backend/core/explainer.py)
 
-Il motore di ranking combina tre segnali:
+### 5. Profilo ed esplorazione
 
-### Embedding Similarity
-Ogni resort viene descritto in italiano (*"Stazione sciistica in Austria, quota 2000m, piste prevalentemente intermedie, prezzo 45€, snowpark disponibile"*). Sia la descrizione del resort che il testo della query vengono trasformati in vettori con [`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2). Il ranking usa la **cosine similarity**.
+Il browser conserva un profilo anonimo delle ricerche passate, senza account né database. Dopo le prime ricerche, una volta su cinque la terza stazione è sostituita da una di un paese diverso dal solito, per non proporre sempre le stesse zone. Il profilo non modifica il punteggio delle altre stazioni.
 
-### MLP Score
-Una rete neurale `[64, 32]` è addestrata su **18.800 coppie sintetiche** (50 profili × 376 resort), con label generata da una funzione rule-based deterministica. L'input è un vettore da 22 feature:
-- **Profile (12):** level one-hot (3), budget one-hot (3), experience one-hot (4), snowpark ±1, night_ski ±1
-- **Resort (10):** price norm, altitude norm, beginner/intermediate/difficult ratio, total slope norm, snowpark bool, night_ski bool, lift capacity norm, snow cannon norm
+Codice: [`backend/core/personalization.py`](backend/core/personalization.py), [`frontend/src/lib/userProfile.ts`](frontend/src/lib/userProfile.ts)
 
-### Pesi Ibridi
-| Scenario | Embedding | MLP | Distanza |
-|----------|-----------|-----|----------|
-| Senza città di partenza | 37.5% | 62.5% | — |
-| Con città di partenza | 15.0% | 35.0% | **50.0%** |
+## Confronto tra strategie di prompting
 
-Quando l'utente specifica da dove parte, la distanza domina: il resort geograficamente raggiungibile vince su quello "perfetto ma lontano".
+Le tre strategie sono state provate con DeepSeek (aprile 2026) su 50 richieste sintetiche, di cui si conoscono in anticipo le preferenze corrette.
 
-**Risultati valutazione scorer** (50 profili con ground truth):
+| Strategia | Campi corretti | Accuratezza media per campo |
+|---|---|---|
+| Zero-shot: solo istruzioni | 200 su 207 | 95,9% |
+| **Few-shot: istruzioni e 5 esempi** | **202 su 207** | **96,5%** |
+| Chain-of-thought: ragionamento esplicito | 195 su 207 | 92,4% |
 
-| Metrica | Valore |
-|---------|--------|
-| Overall pass rate | **98.0%** |
-| Country match | 98.0% |
-| Budget match | **100.0%** |
-| Level match | **100.0%** |
+Few-shot è la strategia usata dall'applicazione. Il suo vantaggio su zero-shot è di soli due campi, quindi le due strategie si possono considerare equivalenti su questo campione. Chiedere al modello di ragionare passo per passo ha invece peggiorato il risultato.
 
----
+I dettagli per campo sono in [`evaluation/nlu_report.md`](evaluation/nlu_report.md).
 
-## Componente 4 — Generazione Spiegazioni
+## Limiti
 
-Per ciascuno dei 3 resort, DeepSeek-V3 genera una spiegazione in italiano di 3-4 frasi, ancorata alla query originale e ai dati strutturati del resort. Non una descrizione generica — una risposta a *"perché questo resort è giusto per te adesso"*.
+- Non ci sono ancora valutazioni di utenti reali: richieste di prova e punteggi di addestramento sono sintetici.
+- La rete neurale impara dalle regole con cui sono stati creati i suoi esempi, quindi ne riproduce anche i limiti.
+- La distanza è in linea d'aria e non tiene conto di strade e tempi di viaggio.
+- Il dialogo si ferma a una domanda di chiarimento: non è possibile affinare la ricerca con un secondo messaggio.
+- Le spiegazioni sono generate e possono contenere dettagli non presenti nei dati.
 
-**Esempio:**
-> *"Roccaraso è la scelta più adatta alla tua richiesta. Si trova a circa 160km da Roma, raggiungibile in meno di due ore. Con 30km di piste prevalentemente facili e intermediate è ideale per chi si avvicina allo sci con bambini. Il giornaliero adulto a 32€ rientra nel budget indicato."*
+## Avvio
 
----
+Servono Python 3.13, Node.js 20.19 o 22.12 (o successivi) e una chiave API di [DeepSeek](https://platform.deepseek.com).
 
-## Componente 5 — Personalizzazione Implicita
-
-- Nessun login, nessun database, nessun account
-- Il browser salva un **profilo anonimo in localStorage** aggiornato ad ogni ricerca
-- Il profilo traccia: livello prevalente, budget tipico, paesi visitati, tipo esperienza, preferenze snowpark/notturno
-- Alla ricerca successiva il profilo viene inviato come contesto all'API e iniettato nel prompt LLM
-- **Strategia epsilon-greedy** (ε = 0.20): con probabilità 20%, l'ultimo resort della lista viene sostituito con uno che esce dal profilo abituale, segnalato con il badge *"Fuori dalla tua zona abituale — potrebbe sorprenderti"*
-
----
-
-## Dataset
-
-**[european_ski_resorts.csv](https://www.kaggle.com/datasets/thomasnibb/european-ski-resorts)** — 376 stazioni sciistiche europee (Kaggle)
-
-| Colonna | Descrizione |
-|---------|-------------|
-| `Resort`, `Country` | Nome e paese |
-| `HighestPoint`, `LowestPoint` | Quota min/max (m) |
-| `DayPassPriceAdult` | Ski pass adulto (€) |
-| `BeginnerSlope`, `IntermediateSlope`, `DifficultSlope`, `TotalSlope` | Km per difficoltà |
-| `Snowparks`, `NightSki` | Yes/No |
-| `TotalLifts`, `LiftCapacity`, `SnowCannons` | Infrastrutture |
-
-Il file `european_ski_resorts_geo.csv` aggiunge `Latitude` e `Longitude` tramite geocoding automatico.
-
----
-
-## Stack Tecnologico
-
-| Layer | Tecnologie |
-|-------|-----------|
-| **Backend** | Python 3.13, FastAPI, Uvicorn |
-| **LLM** | DeepSeek-V3 via OpenAI-compatible SDK |
-| **Embeddings** | `sentence-transformers` (paraphrase-multilingual-MiniLM-L12-v2) |
-| **ML** | scikit-learn MLP, NumPy, Pandas |
-| **Geo** | geopy / Nominatim (OpenStreetMap) |
-| **Frontend** | React 19, TypeScript, Vite |
-| **Dataset** | european_ski_resorts.csv (Kaggle) |
-
----
-
-## Struttura del Repository
-
-```
-SnowSense/
-├── backend/
-│   ├── main.py                  # FastAPI app + lifespan
-│   ├── api/
-│   │   └── routes.py            # POST /recommend, GET /health
-│   ├── core/
-│   │   ├── nlu.py               # Componente 1 — NLU (3 strategie)
-│   │   ├── scoring.py           # Componente 3 — Hybrid Scorer
-│   │   ├── explainer.py         # Componente 4 — Generazione spiegazioni
-│   │   └── personalization.py   # Componente 5 — Epsilon-greedy
-│   ├── data/
-│   │   ├── geocode_resorts.py   # Componente 2 — Geocoding one-time
-│   │   └── build_scorer.py      # Build artefatti MLP + embeddings
-│   └── models/
-│       └── schemas.py           # Modelli Pydantic I/O
-├── frontend/
-│   └── src/
-│       ├── App.tsx              # Layout principale, hero, snow animation
-│       ├── components/
-│       │   ├── SearchBar.tsx    # Campo di input principale
-│       │   ├── ResortCard.tsx   # Card resort con glassmorphism
-│       │   ├── SkeletonCard.tsx # Skeleton loader animato
-│       │   └── ClarificationBubble.tsx  # Chat bubble per chiarimenti
-│       ├── hooks/
-│       │   └── useRecommend.ts  # State machine: idle→loading→results
-│       ├── lib/
-│       │   └── userProfile.ts   # Profilo utente in localStorage
-│       └── types/
-│           └── api.ts           # Tipi TypeScript per l'API
-├── data/
-│   ├── european_ski_resorts.csv          # Dataset originale
-│   ├── european_ski_resorts_geo.csv      # Dataset + coordinate
-│   ├── synthetic_profiles.json          # 50 profili sintetici per eval
-│   └── scorer_artifacts/
-│       ├── resort_embeddings.npy        # Embeddings pre-calcolati
-│       ├── mlp_model.pkl                # MLP addestrato
-│       ├── feature_scaler.pkl           # StandardScaler
-│       └── resort_index.json            # Mapping index → riga dataset
-├── evaluation/
-│   ├── generate_synthetic_profiles.py   # Genera i 50 profili di test
-│   ├── evaluate_nlu.py                  # Confronto zero-shot/few-shot/CoT
-│   ├── eval_scorer.py                   # Valutazione Hybrid Scorer
-│   ├── nlu_report.md                    # Risultati NLU
-│   └── scorer_results.csv               # Risultati scorer
-├── scripts/
-│   ├── fix_coordinates.py               # Correzione manuale coordinate
-│   └── verify_map.py                    # Mappa HTML per verifica visiva
-├── requirements.txt
-└── .env.example
-```
-
----
-
-## Setup e Avvio
-
-### Prerequisiti
-- Python 3.13+
-- Node.js 20+
-- Una chiave API [DeepSeek](https://platform.deepseek.com)
-
-### 1. Backend
+**Backend**
 
 ```bash
-# Clona e installa dipendenze
 git clone https://github.com/samuelecapoccia/snowsense.git
 cd snowsense
-
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -r requirements.txt
-
-# Configura le variabili d'ambiente
 cp .env.example .env
-# Inserisci DEEPSEEK_API_KEY nel file .env
-
-# Avvia il server
-uvicorn backend.main:app --reload --port 8000
 ```
 
-> Gli artefatti del modello sono già nel repo (`data/scorer_artifacts/`). Esegui `python -m backend.data.build_scorer` solo se vuoi riaddestrare il modello: i file tracciati cambiano e i risultati possono differire da quelli del report.
+Inserire la chiave in `.env`, poi avviare il server:
 
-L'API è disponibile su `http://localhost:8000`.  
-Swagger UI: `http://localhost:8000/docs`
+```bash
+uvicorn backend.main:app --port 8000
+```
 
-### 2. Frontend
+**Frontend**, in un secondo terminale:
 
 ```bash
 cd frontend
@@ -299,112 +128,28 @@ npm install
 npm run dev
 ```
 
-Il frontend è disponibile su `http://localhost:5173`.
+L'applicazione è su `http://localhost:5173`, la documentazione dell'API su `http://localhost:8000/docs`. Il modello già addestrato è incluso nella repository. Al primo avvio viene scaricato il modello per la somiglianza semantica.
 
-### 3. (Opzionale) Rigenera le coordinate geografiche
-
-```bash
-python -m backend.data.geocode_resorts
-```
-
-> Il file `european_ski_resorts_geo.csv` è già incluso nel repo — questo step è necessario solo se vuoi rigenerarlo.
-
----
-
-## API Reference
-
-### `POST /api/recommend`
-
-Esegue la pipeline completa e restituisce raccomandazioni o una richiesta di chiarimento.
-
-**Request:**
-```json
-{
-  "query": "Cerco qualcosa vicino a Roma per bambini, spendo poco",
-  "strategy": "few_shot",
-  "user_profile": null
-}
-```
-
-| Campo | Tipo | Default | Descrizione |
-|-------|------|---------|-------------|
-| `query` | `string` | — | Testo libero dell'utente in italiano |
-| `strategy` | `"zero_shot"` \| `"few_shot"` \| `"cot"` | `"few_shot"` | Strategia NLU |
-| `user_profile` | `object \| null` | `null` | Profilo anonimo dal localStorage |
-
-**Response — raccomandazioni:**
-```json
-{
-  "intent": { "level": "beginner", "budget": "low", "city_reference": "Roma", ... },
-  "resorts": [
-    {
-      "Resort": "Roccaraso",
-      "Country": "Italy",
-      "DayPassPriceAdult": 32.0,
-      "TotalSlope": 30.0,
-      "distance_km": 162.3,
-      "explanation": "Roccaraso è la scelta più adatta...",
-      "is_exploration": false,
-      "scores": { "embedding": 0.71, "mlp": 0.68, "distance": 0.89, "final": 0.81 }
-    }
-  ]
-}
-```
-
-**Response — chiarimento:**
-```json
-{
-  "missing_fields": ["level", "budget"],
-  "message": "Per consigliarti al meglio ho bisogno di sapere: il tuo livello sciistico e il budget giornaliero."
-}
-```
-
-### `GET /api/health`
-
-```json
-{ "status": "ok", "scorer_loaded": true }
-```
-
----
-
-## Valutazione
-
-### NLU — Confronto strategie di prompting
-
-Eseguito su 50 profili sintetici con ground truth noto, generati da `evaluation/generate_synthetic_profiles.py`.
+**Valutazione**
 
 ```bash
-python evaluation/evaluate_nlu.py
+python evaluation/evaluate_nlu.py --recompute   # ricalcola le metriche dalle risposte salvate
+python evaluation/evaluate_nlu.py               # ripete il confronto, con 150 chiamate a DeepSeek
 ```
 
-Output in `evaluation/nlu_report.md`.
+## Struttura
 
-### Hybrid Scorer
-
-```bash
-python evaluation/eval_scorer.py
+```
+backend/
+  api/          endpoint dell'applicazione
+  core/         comprensione, classifica, spiegazioni, esplorazione
+  data/         coordinate e addestramento della rete neurale
+frontend/       interfaccia React e TypeScript
+data/           dataset, profili sintetici e modello addestrato
+evaluation/     valutazioni e risultati
+scripts/        correzione e verifica delle coordinate
 ```
 
-Output in `evaluation/scorer_results.csv`.
+## Dati
 
----
-
-## Autori
-
-Progetto realizzato per il corso **Sistemi Intelligenti per Internet** — Laurea Magistrale in Intelligenza Artificiale, Università Roma Tre.
-
-| Componente | Responsabile |
-|---|---|
-| Componente 1 — NLU e studio prompting | Samuele & Pavlo |
-| Componente 2 — Arricchimento geografico | Samuele |
-| Componente 3 — Motore di scoring ibrido | Pavlo |
-| Componente 4 — Generazione spiegazioni | Samuele & Pavlo |
-| Componente 5 — Personalizzazione | Samuele |
-| Componente 6 — Profili sintetici e valutazione | Samuele & Pavlo |
-| Frontend React + TypeScript | Samuele & Pavlo |
-
----
-
-## Licenza
-
-Dataset originale: [European Ski Resorts — Kaggle](https://www.kaggle.com/datasets/thomasnibb/european-ski-resorts) (licenza CC BY 4.0)
+[European Ski Resorts](https://www.kaggle.com/datasets/thomasnibb/european-ski-resorts), pubblicato su Kaggle da thomasnibb: quote, prezzi, chilometri di piste, impianti, snowpark e sci notturno. SnowSense usa 372 delle 376 voci originali.
