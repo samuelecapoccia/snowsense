@@ -35,6 +35,7 @@ export interface ExtractedIntent {
   budget: string | null;
   city_reference: string | null;
   country: string | null;
+  region: string | null;
   experience_type: string | null;
   snowpark: boolean | null;
   night_ski: boolean | null;

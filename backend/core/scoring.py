@@ -19,8 +19,10 @@ Uso:
 
 import json
 import pickle
+import re
+import unicodedata
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import pandas as pd
@@ -43,21 +45,84 @@ ALPHA_EMBED_GEO = 0.15
 ALPHA_MLP_GEO   = 0.35
 ALPHA_DIST_GEO  = 0.50
 
-# Mapping country (NLU output → dataset)
-COUNTRY_ALIASES: Dict[str, str] = {
-    "italy":       "Italy",
-    "france":      "France",
-    "austria":     "Austria",
-    "switzerland": "Switzerland",
-    "spain":       "Spain",
-    "germany":     "Germany",
-    "andorra":     "Andorra",
-    "norway":      "Norway",
-    "sweden":      "Sweden",
-    "finland":     "Finland",
-    "bulgaria":    "Bulgaria",
-    "slovenia":    "Slovenia",
-    "slovakia":    "Slovakia",
+# Nomi di paese usati dagli utenti o dal modello → nomi nel dataset.
+# I nomi già uguali a quelli del dataset non servono qui.
+COUNTRY_ALIASES: Dict[str, List[str]] = {
+    "italia":                 ["Italy"],
+    "francia":                ["France"],
+    "svizzera":               ["Switzerland"],
+    "spagna":                 ["Spain"],
+    "germania":               ["Germany"],
+    "norvegia":               ["Norway"],
+    "svezia":                 ["Sweden"],
+    "finlandia":              ["Finland"],
+    "danimarca":              ["Denmark"],
+    "slovacchia":             ["Slovakia"],
+    "polonia":                ["Poland"],
+    "lituania":               ["Lithuania"],
+    "grecia":                 ["Greece"],
+    "ucraina":                ["Ukraine"],
+    "repubblica ceca":        ["Czech Republic"],
+    "czechia":                ["Czech Republic"],
+    "cechia":                 ["Czech Republic"],
+    "paesi bassi":            ["Netherlands"],
+    "olanda":                 ["Netherlands"],
+    "holland":                ["Netherlands"],
+    "the netherlands":        ["Netherlands"],
+    "bosnia":                 ["Bosnia and Herzegovina"],
+    "bosnia ed erzegovina":   ["Bosnia and Herzegovina"],
+    "bosnia-herzegovina":     ["Bosnia and Herzegovina"],
+    "regno unito":            ["United Kingdom"],
+    "uk":                     ["United Kingdom"],
+    "great britain":          ["United Kingdom"],
+    "gran bretagna":          ["United Kingdom"],
+    "scotland":               ["United Kingdom"],
+    "scozia":                 ["United Kingdom"],
+    "russia":                 ["Southern Russia", "Siberia"],
+}
+
+# "Europa" non è un vincolo: il catalogo è già tutto europeo
+_ANY_COUNTRY = {"europe", "europa"}
+
+# Altri nomi di regioni e zone di montagna → nomi nella colonna Region del dataset.
+# Le chiavi sono già normalizzate (minuscole, senza accenti).
+REGION_ALIASES: Dict[str, List[str]] = {
+    "trentino-alto adige":    ["Trentino", "Alto Adige"],
+    "trentino alto adige":    ["Trentino", "Alto Adige"],
+    "sudtirolo":              ["Alto Adige"],
+    "sudtirol":               ["Alto Adige"],
+    "south tyrol":            ["Alto Adige"],
+    "val d'aosta":            ["Valle d'Aosta"],
+    "aosta valley":           ["Valle d'Aosta"],
+    "friuli":                 ["Friuli-Venezia Giulia"],
+    "tyrol":                  ["Tirolo"],
+    "tirol":                  ["Tirolo"],
+    "salisburgo":             ["Salisburghese"],
+    "salzburg":               ["Salisburghese"],
+    "styria":                 ["Stiria"],
+    "carinthia":              ["Carinzia"],
+    "bavaria":                ["Baviera"],
+    "valais":                 ["Vallese"],
+    "engadina":               ["Grigioni"],
+    # Valli: si cerca nella regione che le contiene
+    "val di fassa":           ["Trentino"],
+    "val di fiemme":          ["Trentino"],
+    "val di sole":            ["Trentino"],
+    "val pusteria":           ["Alto Adige"],
+    "valtellina":             ["Lombardia"],
+    "zillertal":              ["Tirolo"],
+    "oberland bernese":       ["Berna"],
+    "savoie":                 ["Savoia"],
+    "haute-savoie":           ["Alta Savoia"],
+    "hautes-alpes":           ["Alte Alpi"],
+    "aragon":                 ["Aragona"],
+    "dolomites":              ["Dolomiti"],
+    "dolomiti di brenta":     ["Dolomiti"],
+    "pyrenees":               ["Pirenei"],
+    "appennini":              ["Appennino"],
+    "alps":                   ["Alpi"],
+    "tatry":                  ["Tatra"],
+    "alti tatra":             ["Tatra"],
 }
 
 
@@ -299,6 +364,7 @@ class HybridScorer:
 
     def __init__(self) -> None:
         self.df = pd.read_csv(DATASET_PATH, index_col=0)
+        self.df["Region"] = self.df["Region"].fillna("")
         self.stats = compute_dataset_stats(self.df)
 
         if not EMBEDDINGS_PATH.exists() or not MLP_PATH.exists():
@@ -339,15 +405,8 @@ class HybridScorer:
         Ogni elemento della lista contiene:
             resort_id, Resort, Country, scores (embed, mlp, dist, final), dati resort
         """
-        df = self.df.copy()
+        df = self.filter_area(intent, country_filter)
         idx_map = {orig_idx: pos for pos, orig_idx in enumerate(self.resort_index)}
-
-        # Filtro paese (opzionale)
-        filter_country = country_filter or _resolve_country(intent.get("country"))
-        if filter_country:
-            mask = df["Country"].str.lower() == filter_country.lower()
-            if mask.sum() > 0:
-                df = df[mask]
 
         # Geocodifica città di riferimento (una volta sola)
         city_coords = None
@@ -430,8 +489,84 @@ class HybridScorer:
         results.sort(key=lambda x: x["scores"]["final"], reverse=True)
         return results[:top_k]
 
+    def filter_area(
+        self,
+        intent: Dict[str, Any],
+        country_filter: Optional[str] = None,
+    ) -> pd.DataFrame:
+        """
+        Restituisce le stazioni nei paesi e nelle zone richiesti dall'utente.
+        Senza richieste le restituisce tutte; se il luogo non è nel catalogo, nessuna.
+        """
+        df = self.df
+        regions, missing_regions = self.resolve_regions(intent.get("region"))
+        countries, missing_countries = self.resolve_countries(
+            country_filter or intent.get("country")
+        )
+        # Un paese può arrivare nel campo della zona (es. "Scozia")
+        if missing_regions:
+            extra, missing_regions = self.resolve_countries(", ".join(missing_regions))
+            countries = extra or countries
 
-def _resolve_country(raw: Optional[str]) -> Optional[str]:
-    if not raw:
-        return None
-    return COUNTRY_ALIASES.get(raw.lower(), raw)
+        in_region = df["Region"].map(lambda r: bool(set(r.split("; ")) & set(regions)))
+        # Valli e comprensori sono spesso nel nome: "Val Gardena", "Via Lattea"
+        for name in missing_regions:
+            pattern = rf"\b{re.escape(_normalize_name(name))}\b"
+            in_region |= df["Resort"].map(lambda r: bool(re.search(pattern, _normalize_name(r))))
+
+        if in_region.any():
+            region_countries = set(df.loc[in_region, "Country"])
+            # "Pirenei francesi" → solo la parte francese
+            inside = [c for c in countries if c in region_countries]
+            if inside:
+                in_region &= df["Country"].isin(inside)
+            # "Trentino o Austria" → l'Austria è un'alternativa, non una restrizione
+            others = [c for c in countries if c not in region_countries]
+            return df[in_region | df["Country"].isin(others)]
+
+        if missing_regions or (missing_countries and not countries):
+            return df.iloc[0:0]
+        return df[df["Country"].isin(countries)] if countries else df
+
+    def resolve_countries(self, raw: Optional[str]) -> Tuple[List[str], List[str]]:
+        """
+        Traduce il campo country dell'intent nei nomi usati dal dataset.
+        Accetta anche più paesi ("France, Switzerland").
+
+        Restituisce (paesi trovati, nomi non presenti nel catalogo).
+        """
+        return _resolve_names(raw, set(self.df["Country"]), COUNTRY_ALIASES)
+
+    def resolve_regions(self, raw: Optional[str]) -> Tuple[List[str], List[str]]:
+        """Come resolve_countries, per regioni e zone di montagna."""
+        available = {name for r in self.df["Region"] for name in r.split("; ") if name}
+        return _resolve_names(raw, available, REGION_ALIASES)
+
+
+def _normalize_name(name: str) -> str:
+    """Minuscole, senza accenti e con l'apostrofo semplice."""
+    text = unicodedata.normalize("NFKD", name.replace("\u2019", "'"))
+    return "".join(c for c in text if not unicodedata.combining(c)).lower().strip()
+
+
+def _resolve_names(
+    raw: Optional[str],
+    available: Set[str],
+    aliases: Dict[str, List[str]],
+) -> Tuple[List[str], List[str]]:
+    """Cerca uno o più nomi di luogo; restituisce (nomi trovati, nomi sconosciuti)."""
+    known = {**aliases, **{_normalize_name(a): [a] for a in available}}
+    found: List[str] = []
+    missing: List[str] = []
+    for part in re.split(r"[,;/]", raw or ""):
+        # Il nome intero ha la precedenza: "Bosnia and Herzegovina" è un paese solo
+        whole = _normalize_name(part) in known
+        for name in [part] if whole else re.split(r"\b(?:o|e|or|and)\b", part):
+            key = _normalize_name(name)
+            if key in _ANY_COUNTRY:
+                return [], []
+            if key in known:
+                found.extend(n for n in known[key] if n not in found)
+            elif key:
+                missing.append(name.strip())
+    return found, missing

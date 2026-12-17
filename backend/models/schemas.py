@@ -31,6 +31,7 @@ class ExtractedIntent(BaseModel):
     budget:              Optional[str] = None
     city_reference:      Optional[str] = None
     country:             Optional[str] = None
+    region:              Optional[str] = None
     experience_type:     Optional[str] = None
     snowpark:            Optional[bool] = None
     night_ski:           Optional[bool] = None

@@ -35,6 +35,17 @@ _CLARIFICATION_TMPL = (
 )
 
 
+_COUNTRY_NOT_FOUND_MSG = (
+    "Non ho stazioni nel paese che hai indicato: il catalogo copre solo una parte "
+    "dell'Europa. Vuoi provarne un altro?"
+)
+
+_REGION_NOT_FOUND_MSG = (
+    "Non riconosco la zona che hai indicato, oppure non ho stazioni lì. "
+    "Vuoi provare con un'altra regione o con un paese?"
+)
+
+
 def _build_clarification_message(missing_fields: list) -> str:
     labels = [_MISSING_FIELD_IT.get(f, f) for f in missing_fields]
     if len(labels) == 1:
@@ -99,7 +110,7 @@ def recommend(
     # Safety net: ignora needs_clarification se l'intent contiene almeno
     # un vincolo discriminante (indipendente dall'output LLM).
     # ------------------------------------------------------------------
-    _DISCRIMINATING_FIELDS = ("level", "budget", "city_reference", "country",
+    _DISCRIMINATING_FIELDS = ("level", "budget", "city_reference", "country", "region",
                                "experience_type", "snowpark", "night_ski")
     has_any_constraint = any(raw_intent.get(f) is not None for f in _DISCRIMINATING_FIELDS)
 
@@ -116,6 +127,14 @@ def recommend(
         return ClarificationResponse(
             missing_fields=missing,
             message=_build_clarification_message(missing),
+        )
+
+    # Paese o zona non presenti nel catalogo → dirlo, invece di cercare altrove
+    if scorer.filter_area(raw_intent).empty:
+        by_region = raw_intent.get("region") is not None
+        return ClarificationResponse(
+            missing_fields=["region" if by_region else "country"],
+            message=_REGION_NOT_FOUND_MSG if by_region else _COUNTRY_NOT_FOUND_MSG,
         )
 
     # ------------------------------------------------------------------

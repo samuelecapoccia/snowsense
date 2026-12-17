@@ -43,7 +43,8 @@ Usa null per ogni campo NON menzionato esplicitamente — non inventare valori.
   "level":            "beginner" | "intermediate" | "expert" | null,
   "budget":           "low" | "medium" | "high" | null,
   "city_reference":   "<città di partenza dell'utente>" | null,
-  "country":          "<paese preferito es. Italy, France, Austria, Switzerland>" | null,
+  "country":          "<paese preferito in inglese, es. Italy; se sono più di uno, separati da virgola, es. Austria, Slovenia>" | null,
+  "region":           "<regione o zona di montagna in cui sciare, in italiano, es. Trentino, Dolomiti, Tirolo, Pirenei; se sono più di una, separate da virgola; non il nome di una singola stazione; per 'Alpi svizzere' scrivi Alpi e metti Switzerland in country>" | null,
   "experience_type":  "family" | "apres_ski" | "sport" | "panoramic" | null,
   "snowpark":         true | false | null,
   "night_ski":        true | false | null,
@@ -55,10 +56,11 @@ Dizionario valori:
 - level:           mai sciato / principiante = beginner | discreto / intermedio = intermediate | esperto / piste nere = expert
 - budget:          economico / spendo poco / <35€ = low | nella media / 35-55€ = medium | alto / non importa / lusso / >55€ = high
 - experience_type: bambini / famiglia = family | vita notturna / festa / après-ski = apres_ski | piste difficili / km / tecnico = sport | paesaggi / panorami / natura = panoramic
+- country, region: riporta sempre il luogo in cui l'utente vuole sciare, anche se è fuori dall'Europa (es. Giappone → Japan)
 - snowpark:        true se menziona snowpark / freestyle / tricks; false se lo esclude; null se non detto
 - night_ski:       true se menziona sci notturno / sciare la sera; null se non detto
 - needs_clarification: true SOLO se la query non contiene NESSUN vincolo discriminante.
-  Un vincolo discriminante è qualsiasi campo non null: level, budget, city_reference, country, experience_type, snowpark=true/false, night_ski=true/false.
+  Un vincolo discriminante è qualsiasi campo non null: level, budget, city_reference, country, region, experience_type, snowpark=true/false, night_ski=true/false.
   Se l'utente ha fornito ALMENO UN vincolo specifico → needs_clarification: false, anche se level/budget/experience_type sono null.
   Esempi: "voglio sciare" → true (zero vincoli). "sci notturno, non importa il paese" → false (night_ski=true è un vincolo). "vicino a Roma" → false (city_reference presente).
 - missing_fields:  lista solo i campi critici mancanti (level, budget, experience_type), solo se needs_clarification è true\
@@ -70,12 +72,13 @@ Dizionario valori:
 
 FEW_SHOT_EXAMPLES: List[Dict[str, Any]] = [
     {
-        "query": "Siamo 4 amici che vogliono sciare in Austria la settimana prossima. Siamo tutti bravi, non ci spaventa niente. Non abbiamo problemi di budget.",
+        "query": "Siamo 4 amici che vogliono sciare in Tirolo la settimana prossima. Siamo tutti bravi, non ci spaventa niente. Non abbiamo problemi di budget.",
         "json": {
             "level": "expert",
             "budget": "high",
             "city_reference": None,
             "country": "Austria",
+            "region": "Tirolo",
             "experience_type": "sport",
             "snowpark": None,
             "night_ski": None,
@@ -90,6 +93,7 @@ FEW_SHOT_EXAMPLES: List[Dict[str, Any]] = [
             "budget": "low",
             "city_reference": "Genova",
             "country": None,
+            "region": None,
             "experience_type": "family",
             "snowpark": None,
             "night_ski": None,
@@ -104,6 +108,7 @@ FEW_SHOT_EXAMPLES: List[Dict[str, Any]] = [
             "budget": None,
             "city_reference": None,
             "country": None,
+            "region": None,
             "experience_type": None,
             "snowpark": None,
             "night_ski": None,
@@ -118,6 +123,7 @@ FEW_SHOT_EXAMPLES: List[Dict[str, Any]] = [
             "budget": "high",
             "city_reference": None,
             "country": None,
+            "region": None,
             "experience_type": "sport",
             "snowpark": True,
             "night_ski": True,
@@ -132,6 +138,7 @@ FEW_SHOT_EXAMPLES: List[Dict[str, Any]] = [
             "budget": "medium",
             "city_reference": None,
             "country": "France",
+            "region": None,
             "experience_type": "panoramic",
             "snowpark": None,
             "night_ski": None,
@@ -151,11 +158,12 @@ Prima di rispondere, ragiona esplicitamente su ogni punto:
 1. LIVELLO: La query descrive l'esperienza sciistica? (mai sciato/prima volta = beginner, sciatore discreto = intermediate, esperto/piste nere/agonistico = expert, non detto = null)
 2. BUDGET: Ci sono indicatori di prezzo? (economico/poco/limitato = low, nella media/normale = medium, alto/non importa/lusso = high, non detto = null)
 3. CITTÀ: L'utente menziona da dove parte o dove abita? (stringa o null)
-4. PAESE: Si preferisce un paese specifico? (Italy/France/Austria/Switzerland/... o null)
+4. PAESE: Si preferiscono uno o più paesi? (in inglese, es. Italy; se più di uno separati da virgola, es. Austria, Slovenia; o null)
+   ZONA: Si indica una regione o una zona di montagna in cui sciare? (in italiano, es. Trentino, Dolomiti, Tirolo, Pirenei; non il nome di una singola stazione; o null)
 5. TIPO ESPERIENZA: Cosa cerca principalmente? (bambini/famiglia = family; serata/festa = apres_ski; piste difficili/km/tecnico = sport; panorami/natura = panoramic; non chiaro = null)
 6. SNOWPARK: Si menziona snowpark, freestyle o tricks? (true/false/null)
 7. SCI NOTTURNO: Si menziona sciare di sera o di notte? (true/false/null)
-8. CHIARIMENTO: La query contiene almeno un vincolo specifico (night_ski, snowpark, country, city_reference, level, budget, experience_type)?
+8. CHIARIMENTO: La query contiene almeno un vincolo specifico (night_ski, snowpark, country, region, city_reference, level, budget, experience_type)?
    Se sì → needs_clarification: false. Solo se ZERO vincoli → needs_clarification: true.
 
 Scrivi prima il ragionamento (breve, una riga per punto), poi il JSON finale.\
@@ -342,6 +350,7 @@ def _normalize_intent(raw: Dict[str, Any]) -> Dict[str, Any]:
         "budget":              norm_str(raw.get("budget"), VALID_BUDGET),
         "city_reference":      norm_str_field(raw.get("city_reference")),
         "country":             norm_str_field(raw.get("country")),
+        "region":              norm_str_field(raw.get("region")),
         "experience_type":     norm_str(raw.get("experience_type"), VALID_EXPERIENCE),
         "snowpark":            norm_bool(raw.get("snowpark")),
         "night_ski":           norm_bool(raw.get("night_ski")),
@@ -356,6 +365,7 @@ def _empty_intent() -> Dict[str, Any]:
         "budget": None,
         "city_reference": None,
         "country": None,
+        "region": None,
         "experience_type": None,
         "snowpark": None,
         "night_ski": None,

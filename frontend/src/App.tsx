@@ -225,7 +225,7 @@ export default function App() {
               <div className="results-header">
                 <h2>Resort consigliati</h2>
                 <p className="results-meta">
-                  {state.data.resorts.length} risultati per "{state.query}"
+                  {state.data.resorts.length} {state.data.resorts.length === 1 ? 'risultato' : 'risultati'} per "{state.query}"
                 </p>
                 <button className="new-search-btn" onClick={reset}>← Ricerca</button>
               </div>
